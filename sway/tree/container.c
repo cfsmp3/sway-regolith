@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include "sway/config.h"
+#include "sway/desktop/launcher.h"
 #include "sway/desktop/transaction.h"
 #include "sway/input/input-manager.h"
 #include "sway/input/seat.h"
@@ -1454,6 +1455,7 @@ void container_insert_child(struct sway_container *parent,
 	child->pending.workspace = parent->pending.workspace;
 	container_for_each_child(child, set_workspace, NULL);
 	container_handle_fullscreen_reparent(child);
+	launcher_ctx_handle_reparent(child);
 	container_update_representation(parent);
 }
 
@@ -1469,6 +1471,7 @@ void container_add_sibling(struct sway_container *fixed,
 	active->pending.workspace = fixed->pending.workspace;
 	container_for_each_child(active, set_workspace, NULL);
 	container_handle_fullscreen_reparent(active);
+	launcher_ctx_handle_reparent(active);
 	container_update_representation(active);
 }
 
@@ -1482,6 +1485,7 @@ void container_add_child(struct sway_container *parent,
 	child->pending.workspace = parent->pending.workspace;
 	container_for_each_child(child, set_workspace, NULL);
 	container_handle_fullscreen_reparent(child);
+	launcher_ctx_handle_reparent(child);
 	container_update_representation(parent);
 	node_set_dirty(&child->node);
 	node_set_dirty(&parent->node);

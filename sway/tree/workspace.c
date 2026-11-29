@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_ext_workspace_v1.h>
 #include "log.h"
 #include "stringop.h"
+#include "sway/desktop/launcher.h"
 #include "sway/desktop/transaction.h"
 #include "sway/input/input-manager.h"
 #include "sway/input/cursor.h"
@@ -890,6 +891,7 @@ static void workspace_attach_tiling(struct sway_workspace *ws,
 	con->pending.workspace = ws;
 	container_for_each_child(con, set_workspace, NULL);
 	container_handle_fullscreen_reparent(con);
+	launcher_ctx_handle_reparent(con);
 	workspace_update_representation(ws);
 	node_set_dirty(&ws->node);
 	node_set_dirty(&con->node);
@@ -952,6 +954,7 @@ struct sway_container *workspace_add_tiling(struct sway_workspace *workspace,
 	con->pending.workspace = workspace;
 	container_for_each_child(con, set_workspace, NULL);
 	container_handle_fullscreen_reparent(con);
+	launcher_ctx_handle_reparent(con);
 	workspace_update_representation(workspace);
 	node_set_dirty(&workspace->node);
 	node_set_dirty(&con->node);
@@ -967,6 +970,7 @@ void workspace_add_floating(struct sway_workspace *workspace,
 	con->pending.workspace = workspace;
 	container_for_each_child(con, set_workspace, NULL);
 	container_handle_fullscreen_reparent(con);
+	launcher_ctx_handle_reparent(con);
 	node_set_dirty(&workspace->node);
 	node_set_dirty(&con->node);
 }
@@ -977,6 +981,7 @@ void workspace_insert_tiling_direct(struct sway_workspace *workspace,
 	con->pending.workspace = workspace;
 	container_for_each_child(con, set_workspace, NULL);
 	container_handle_fullscreen_reparent(con);
+	launcher_ctx_handle_reparent(con);
 	workspace_update_representation(workspace);
 	node_set_dirty(&workspace->node);
 	node_set_dirty(&con->node);

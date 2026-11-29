@@ -4,11 +4,11 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/xwayland.h>
 #include <xcb/xcb_icccm.h>
 #include "log.h"
+#include "sway/desktop/launcher.h"
 #include "sway/desktop/transaction.h"
 #include "sway/input/cursor.h"
 #include "sway/input/input-manager.h"
@@ -724,18 +724,14 @@ static void handle_set_startup_id(struct wl_listener *listener, void *data) {
 	if (xsurface->startup_id == NULL) {
 		return;
 	}
-
-	struct wlr_xdg_activation_token_v1 *token =
-		wlr_xdg_activation_v1_find_token(
-				server.xdg_activation_v1, xsurface->startup_id);
-	if (token == NULL) {
-		// Tried to activate with an unknown or expired token
+	if (xsurface->surface && xsurface->surface->mapped) {
+		// The startup id only places windows when they are mapped
 		return;
 	}
 
-	struct launcher_ctx *ctx = token->data;
-	if (token->data == NULL) {
-		// TODO: support external launchers in X
+	struct launcher_ctx *ctx = launcher_ctx_find_token(xsurface->startup_id);
+	if (ctx == NULL) {
+		// Tried to activate with an unknown or expired token
 		return;
 	}
 	view_assign_ctx(view, ctx);

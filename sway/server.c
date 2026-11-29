@@ -58,6 +58,7 @@
 #include "log.h"
 #include "sway/config.h"
 #include "sway/desktop/idle_inhibit_v1.h"
+#include "sway/desktop/launcher.h"
 #include "sway/input/input-manager.h"
 #include "sway/output.h"
 #include "sway/server.h"
@@ -615,6 +616,8 @@ bool server_init(struct sway_server *server) {
 		sway_log(SWAY_ERROR, "Failed to create XDG activation");
 		return false;
 	}
+	// Launch contexts end earlier when their program has mapped a window
+	server->xdg_activation_v1->token_timeout_msec = LAUNCHER_CTX_TIMEOUT_MS;
 	server->xdg_activation_v1_request_activate.notify =
 		xdg_activation_v1_handle_request_activate;
 	wl_signal_add(&server->xdg_activation_v1->events.request_activate,
@@ -736,6 +739,11 @@ bool server_init(struct sway_server *server) {
 }
 
 void server_fini(struct sway_server *server) {
+	struct launcher_ctx *ctx, *ctx_tmp;
+	wl_list_for_each_safe(ctx, ctx_tmp, &server->pending_launcher_ctxs, link) {
+		launcher_ctx_destroy(ctx);
+	}
+
 	// remove listeners
 	wl_list_remove(&server->renderer_lost.link);
 	wl_list_remove(&server->new_output.link);

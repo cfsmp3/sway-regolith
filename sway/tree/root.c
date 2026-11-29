@@ -4,6 +4,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/transform.h>
+#include "sway/desktop/launcher.h"
 #include "sway/desktop/transaction.h"
 #include "sway/input/seat.h"
 #include "sway/ipc-server.h"
@@ -124,6 +125,7 @@ void root_scratchpad_add_container(struct sway_container *con, struct sway_works
 	if (ws) {
 		workspace_add_floating(ws, con);
 	}
+	launcher_ctx_handle_reparent(con);
 
 	if (!ws) {
 		struct sway_seat *seat = input_manager_current_seat();
@@ -226,6 +228,7 @@ void root_scratchpad_hide(struct sway_container *con) {
 	disable_fullscreen(con, NULL);
 	container_for_each_child(con, disable_fullscreen, NULL);
 	container_detach(con);
+	launcher_ctx_handle_reparent(con);
 	arrange_workspace(ws);
 	if (restore_focus) {
 		seat_set_focus(seat, seat_get_focus_inactive(seat, &ws->node));

@@ -711,6 +711,20 @@ The default colors are:
 *exec* <shell command>
 	Executes _shell command_ with sh.
 
+	While the program starts up, the windows it opens are placed on the
+	workspace that was focused when the command ran, as in i3. This covers
+	windows of the started process and of the processes it spawns, windows
+	presenting its activation token or, for X11 windows, its startup
+	notification ID, and further windows of any process that has already
+	opened one of them. It lasts
+	until 30 seconds after the first window has been mapped, and at most 90
+	seconds after the command ran. Moving one of these windows to another
+	workspace or output, or to the scratchpad, ends it at once. _assign_ rules
+	take precedence, and a request to be mapped fullscreen on a particular
+	output doesn't override the workspace. Programs that another client starts
+	with an activation token, such as an application launcher, are placed in
+	the same way, on the workspace that was focused when the token was issued.
+
 *exec_always* <shell command>
 	Like *exec*, but the shell command will be executed _again_ after *reload*.
 

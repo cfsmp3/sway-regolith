@@ -8,6 +8,16 @@ void xdg_activation_v1_handle_request_activate(struct wl_listener *listener,
 		void *data) {
 	const struct wlr_xdg_activation_v1_request_activate_event *event = data;
 
+	struct launcher_ctx *ctx = event->token->data;
+	if (ctx == NULL) {
+		return;
+	}
+
+	// The token is used up by this request, but the launch stays live for
+	// the program's other windows
+	bool can_activate = launcher_ctx_can_activate(ctx);
+	ctx->activated = true;
+
 	struct wlr_xdg_surface *xdg_surface =
 		wlr_xdg_surface_try_from_wlr_surface(event->surface);
 	if (xdg_surface == NULL) {
@@ -18,22 +28,15 @@ void xdg_activation_v1_handle_request_activate(struct wl_listener *listener,
 		return;
 	}
 
-	struct launcher_ctx *ctx = event->token->data;
-	if (ctx == NULL) {
-		return;
-	}
-
 	if (!xdg_surface->surface->mapped) {
 		// This is a startup notification. If we are tracking it, the data
 		// field is a launcher_ctx.
-		if (ctx->activated) {
-			// This ctx has already been activated and cannot be used again
-			// for a startup notification. It will be destroyed
-			return;
-		} else {
-			ctx->activated = true;
-			view_assign_ctx(view, ctx);
-		}
+		view_assign_ctx(view, ctx);
+		return;
+	}
+
+	if (!can_activate) {
+		// The token is kept for the launch, not for activation
 		return;
 	}
 

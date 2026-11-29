@@ -108,6 +108,7 @@ bool view_init(struct sway_view *view, enum sway_view_type type,
 	view->allow_request_urgent = true;
 	view->shortcuts_inhibit = SHORTCUTS_INHIBIT_DEFAULT;
 	view->tearing_mode = TEARING_WINDOW_HINT;
+	wl_list_init(&view->launcher_link);
 	wl_signal_init(&view->events.unmap);
 	return true;
 
@@ -613,16 +614,16 @@ static void view_populate_pid(struct sway_view *view) {
 
 void view_assign_ctx(struct sway_view *view, struct launcher_ctx *ctx) {
 	if (view->ctx) {
-		// This ctx has been replaced
-		launcher_ctx_destroy(view->ctx);
+		wl_list_remove(&view->launcher_link);
+		wl_list_init(&view->launcher_link);
+		view->launcher_workspace = NULL;
 		view->ctx = NULL;
 	}
 	if (ctx == NULL) {
 		return;
 	}
-	launcher_ctx_consume(ctx);
-
 	view->ctx = ctx;
+	wl_list_insert(&ctx->views, &view->launcher_link);
 }
 
 static struct sway_workspace *select_workspace(struct sway_view *view) {
@@ -660,14 +661,12 @@ static struct sway_workspace *select_workspace(struct sway_view *view) {
 	}
 	list_free(criterias);
 	if (ws) {
-		view_assign_ctx(view, NULL);
 		return ws;
 	}
 
-	// Check if there's a PID mapping
+	// Check if the view belongs to a live launch
 	ws = view->ctx ? launcher_ctx_get_workspace(view->ctx) : NULL;
 	if (ws) {
-		view_assign_ctx(view, NULL);
 		return ws;
 	}
 
@@ -827,9 +826,11 @@ void view_map(struct sway_view *view, struct wlr_surface *wlr_surface,
 
 	// If there is a request to be opened fullscreen on a specific output, try
 	// to honor that request. Otherwise, fallback to assigns, pid mappings,
-	// focused workspace, etc
+	// focused workspace, etc. A view of a live launch opens on the launch
+	// workspace (or where it is assigned) instead: the requested output is
+	// only a preference.
 	struct sway_workspace *ws = NULL;
-	if (fullscreen_output && fullscreen_output->data) {
+	if (fullscreen_output && fullscreen_output->data && !view->ctx) {
 		struct sway_output *output = fullscreen_output->data;
 		ws = output_get_active_workspace(output);
 	}
@@ -898,6 +899,9 @@ void view_map(struct sway_view *view, struct wlr_surface *wlr_surface,
 		container_add_sibling(target_sibling, container, 1);
 	} else if (ws) {
 		container = workspace_add_tiling(ws, container);
+	}
+	if (view->ctx && view->container->pending.workspace) {
+		launcher_ctx_handle_map(view->ctx, view);
 	}
 	ipc_event_window(view->container, "new");
 
@@ -972,6 +976,7 @@ void view_unmap(struct sway_view *view) {
 	wl_signal_emit_mutable(&view->events.unmap, view);
 
 	view->executed_criteria->length = 0;
+	view->launcher_workspace = NULL;
 
 	if (view->urgent_timer) {
 		wl_event_source_remove(view->urgent_timer);

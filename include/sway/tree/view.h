@@ -82,6 +82,9 @@ struct sway_view {
 
 	pid_t pid;
 	struct launcher_ctx *ctx;
+	struct wl_list launcher_link; // launcher_ctx::views
+	// The workspace the view was placed on while its launch is live
+	struct sway_workspace *launcher_workspace;
 
 	// The size the view would want to be if it weren't tiled.
 	// Used when changing a view from tiled to floating.
