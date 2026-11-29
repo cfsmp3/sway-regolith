@@ -17,25 +17,25 @@
  * Returns the parent pid or NULL if the parent pid cannot be determined.
  */
 static pid_t get_parent_pid(pid_t child) {
-	pid_t parent = -1;
+	int parent = -1;
 	char file_name[100];
-	char *buffer = NULL;
-	const char *sep = " ";
+	char buffer[1024];
 	FILE *stat = NULL;
-	size_t buf_size = 0;
 
 	snprintf(file_name, sizeof(file_name), "/proc/%d/stat", child);
 
 	if ((stat = fopen(file_name, "r"))) {
-		if (getline(&buffer, &buf_size, stat) != -1) {
-			strtok(buffer, sep); // pid
-			strtok(NULL, sep);   // executable name
-			strtok(NULL, sep);   // state
-			char *token = strtok(NULL, sep);   // parent pid
-			parent = strtol(token, NULL, 10);
-		}
-		free(buffer);
+		size_t len = fread(buffer, 1, sizeof(buffer) - 1, stat);
+		buffer[len] = '\0';
 		fclose(stat);
+
+		// The executable name is enclosed in parentheses and may contain
+		// spaces and parentheses itself: the state and the parent pid follow
+		// the last closing parenthesis
+		char *fields = strrchr(buffer, ')');
+		if (!fields || sscanf(fields + 1, " %*c %d", &parent) != 1) {
+			parent = -1;
+		}
 	}
 
 	if (parent) {
