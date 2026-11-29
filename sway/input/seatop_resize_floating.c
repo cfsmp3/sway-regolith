@@ -23,12 +23,18 @@ static void handle_button(struct sway_seat *seat, uint32_t time_msec,
 		enum wl_pointer_button_state state) {
 	struct seatop_resize_floating_event *e = seat->seatop_data;
 	struct sway_container *con = e->con;
+	struct sway_binding *binding =
+		seatop_grab_button_binding(seat, device, button, state);
 
 	if (seat->cursor->pressed_button_count == 0) {
 		container_set_resizing(con, false);
 		arrange_container(con); // Send configure w/o resizing hint
 		transaction_commit_dirty();
 		seatop_begin_default(seat);
+	}
+	// Run the release binding last, as it may end the grab
+	if (binding) {
+		seat_execute_command(seat, binding);
 	}
 }
 

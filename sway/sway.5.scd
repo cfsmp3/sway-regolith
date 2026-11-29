@@ -503,6 +503,16 @@ runtime.
 	has focus. Using a mouse binding over a layer surface's exclusive region is
 	not currently possible.
 
+	A mouse binding with _--release_ is armed by the press of its button on a
+	window's title bar or border, or anywhere on the window if the binding
+	accepts its contents (_--whole-window_). It only runs when the button is
+	released over the same window, in a region the binding's options accept.
+	Releasing it anywhere else, or after pressing it over an empty workspace or
+	a gap, runs no release binding. This also applies when the press starts a
+	move or a resize, and when other buttons are held. The modifiers held at
+	the press decide which binding matches, so they can be released before the
+	button.
+
 	Example:
 ```
 		# Execute firefox when alt, shift, and f are pressed together

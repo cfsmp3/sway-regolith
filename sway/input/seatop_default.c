@@ -23,8 +23,6 @@
 
 struct seatop_default_event {
 	struct sway_node *previous_node;
-	uint32_t pressed_buttons[SWAY_CURSOR_PRESSED_BUTTONS_CAP];
-	size_t pressed_button_count;
 	struct gesture_tracker gestures;
 };
 
@@ -118,36 +116,62 @@ enum wlr_edges find_resize_edge(struct sway_container *cont,
 }
 
 /**
+ * The binding region flags (BINDING_TITLEBAR, BINDING_BORDER and
+ * BINDING_CONTENTS) that a click at the given spot falls in. A workspace area
+ * falls in all of them.
+ */
+static uint32_t click_region(bool on_titlebar, bool on_border, bool on_content,
+		bool on_workspace) {
+	return ((on_titlebar || on_workspace) ? BINDING_TITLEBAR : 0) |
+		((on_border || on_workspace) ? BINDING_BORDER : 0) |
+		((on_content || on_workspace) ? BINDING_CONTENTS : 0);
+}
+
+/**
+ * Whether a press in `press_region` of a window arms a release binding with
+ * `flags`. Like i3, a press on the decorations (title bar or border) arms all
+ * the release bindings of the window, and a press on its contents only those
+ * that accept the contents (--whole-window).
+ */
+static bool press_arms_release_binding(uint32_t press_region, uint32_t flags) {
+	return (press_region & (BINDING_TITLEBAR | BINDING_BORDER)) ||
+		(press_region & flags & BINDING_CONTENTS);
+}
+
+/**
  * Return the mouse binding which matches modifier, click location, release,
- * and pressed button state, otherwise return null.
+ * and pressed button state, otherwise return null. For a release binding,
+ * `press_region` is the region of the press that armed it, which has to arm
+ * the binding (see press_arms_release_binding()).
  */
 static struct sway_binding* get_active_mouse_binding(
-		struct seatop_default_event *e, list_t *bindings, uint32_t modifiers,
-		bool release, bool on_titlebar, bool on_border, bool on_content,
-		bool on_workspace, const char *identifier) {
-	uint32_t click_region =
-			((on_titlebar || on_workspace) ? BINDING_TITLEBAR : 0) |
-			((on_border || on_workspace) ? BINDING_BORDER : 0) |
-			((on_content || on_workspace) ? BINDING_CONTENTS : 0);
+		struct sway_mouse_binding_state *state, list_t *bindings,
+		uint32_t modifiers, bool release, bool on_titlebar, bool on_border,
+		bool on_content, bool on_workspace, uint32_t press_region,
+		const char *identifier) {
+	uint32_t region =
+		click_region(on_titlebar, on_border, on_content, on_workspace);
 
 	struct sway_binding *current = NULL;
 	for (int i = 0; i < bindings->length; ++i) {
 		struct sway_binding *binding = bindings->items[i];
 		if (modifiers ^ binding->modifiers ||
-				e->pressed_button_count != (size_t)binding->keys->length ||
+				state->pressed_button_count != (size_t)binding->keys->length ||
 				release != (binding->flags & BINDING_RELEASE) ||
-				!(click_region & binding->flags) ||
+				!(region & binding->flags) ||
+				(release && !press_arms_release_binding(press_region,
+					binding->flags)) ||
 				(on_workspace &&
-				 (click_region & binding->flags) != click_region) ||
+				 (region & binding->flags) != region) ||
 				(strcmp(binding->input, identifier) != 0 &&
 				 strcmp(binding->input, "*") != 0)) {
 			continue;
 		}
 
 		bool match = true;
-		for (size_t j = 0; j < e->pressed_button_count; j++) {
+		for (size_t j = 0; j < state->pressed_button_count; j++) {
 			uint32_t key = *(uint32_t *)binding->keys->items[j];
-			if (key != e->pressed_buttons[j]) {
+			if (key != state->pressed_buttons[j]) {
 				match = false;
 				break;
 			}
@@ -171,20 +195,20 @@ static struct sway_binding* get_active_mouse_binding(
  * Remove a button (and duplicates) from the sorted list of currently pressed
  * buttons.
  */
-static void state_erase_button(struct seatop_default_event *e,
+static void state_erase_button(struct sway_mouse_binding_state *state,
 		uint32_t button) {
 	size_t j = 0;
-	for (size_t i = 0; i < e->pressed_button_count; ++i) {
+	for (size_t i = 0; i < state->pressed_button_count; ++i) {
 		if (i > j) {
-			e->pressed_buttons[j] = e->pressed_buttons[i];
+			state->pressed_buttons[j] = state->pressed_buttons[i];
 		}
-		if (e->pressed_buttons[i] != button) {
+		if (state->pressed_buttons[i] != button) {
 			++j;
 		}
 	}
-	while (e->pressed_button_count > j) {
-		--e->pressed_button_count;
-		e->pressed_buttons[e->pressed_button_count] = 0;
+	while (state->pressed_button_count > j) {
+		--state->pressed_button_count;
+		state->pressed_buttons[state->pressed_button_count] = 0;
 	}
 }
 
@@ -192,21 +216,61 @@ static void state_erase_button(struct seatop_default_event *e,
  * Add a button to the sorted list of currently pressed buttons, if there
  * is space.
  */
-static void state_add_button(struct seatop_default_event *e, uint32_t button) {
-	if (e->pressed_button_count >= SWAY_CURSOR_PRESSED_BUTTONS_CAP) {
+static void state_add_button(struct sway_mouse_binding_state *state,
+		uint32_t button) {
+	if (state->pressed_button_count >= SWAY_CURSOR_PRESSED_BUTTONS_CAP) {
 		return;
 	}
 	size_t i = 0;
-	while (i < e->pressed_button_count && e->pressed_buttons[i] < button) {
+	while (i < state->pressed_button_count && state->pressed_buttons[i] < button) {
 		++i;
 	}
-	size_t j = e->pressed_button_count;
+	size_t j = state->pressed_button_count;
 	while (j > i) {
-		e->pressed_buttons[j] = e->pressed_buttons[j - 1];
+		state->pressed_buttons[j] = state->pressed_buttons[j - 1];
 		--j;
 	}
-	e->pressed_buttons[i] = button;
-	e->pressed_button_count++;
+	state->pressed_buttons[i] = button;
+	state->pressed_button_count++;
+}
+
+/**
+ * Take the arming recorded for a button out of the list. Returns false if the
+ * press of that button armed nothing.
+ */
+static bool state_take_release_arm(struct sway_mouse_binding_state *state,
+		uint32_t button, struct sway_release_arm *arm) {
+	for (size_t i = 0; i < state->release_arm_count; ++i) {
+		if (state->release_arms[i].button != button) {
+			continue;
+		}
+		if (arm) {
+			*arm = state->release_arms[i];
+		}
+		state->release_arms[i] = state->release_arms[--state->release_arm_count];
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Record what a press arms for the release of the same button: the container
+ * it landed on (none for a workspace area), where on that container it landed,
+ * and the modifiers held.
+ */
+static void state_arm_release(struct sway_mouse_binding_state *state,
+		uint32_t button, uint32_t modifiers, struct sway_container *cont,
+		uint32_t region) {
+	state_take_release_arm(state, button, NULL);
+	if (state->release_arm_count >= SWAY_CURSOR_PRESSED_BUTTONS_CAP) {
+		return;
+	}
+	state->release_arms[state->release_arm_count++] = (struct sway_release_arm){
+		.button = button,
+		.modifiers = modifiers,
+		.region = cont ? region : 0,
+		.node_id = cont ? cont->node.id : 0,
+	};
 }
 
 /*-------------------------------------------\
@@ -328,43 +392,93 @@ static void focus_workspace_area_at(struct sway_seat *seat,
  * Functions used by handle_button  /
  *--------------------------------*/
 
-static bool trigger_pointer_button_binding(struct sway_seat *seat,
-		struct wlr_input_device *device, uint32_t button,
-		enum wl_pointer_button_state state, uint32_t modifiers,
-		bool on_titlebar, bool on_border, bool on_contents, bool on_workspace) {
+/**
+ * Update the mouse binding state for a button event at the given spot, and
+ * return the binding it triggers, if any. A press arms the release bindings
+ * of the window it lands on; like i3, the press decides: a release binding
+ * runs only when the press armed it, and the button comes up over the same
+ * window, in a spot the binding accepts. It is matched against the modifiers
+ * held at the press, so letting go of them before the button does not stop
+ * it.
+ */
+static struct sway_binding *update_pointer_button_binding(
+		struct sway_seat *seat, struct wlr_input_device *device,
+		uint32_t button, enum wl_pointer_button_state state,
+		uint32_t modifiers, struct sway_container *cont, bool on_titlebar,
+		bool on_border, bool on_contents, bool on_workspace) {
 	// We can reach this for non-pointer devices if we're currently emulating
 	// pointer input for one. Emulated input should not trigger bindings. The
 	// device can be NULL if this is synthetic (e.g. swaymsg-generated) input.
 	if (device && device->type != WLR_INPUT_DEVICE_POINTER) {
-		return false;
+		return NULL;
 	}
 
-	struct seatop_default_event *e = seat->seatop_data;
+	struct sway_mouse_binding_state *binding_state =
+		&seat->cursor->binding_state;
 
 	char *device_identifier = device ? input_device_get_identifier(device)
 		: strdup("*");
 	struct sway_binding *binding = NULL;
 	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		state_add_button(e, button);
-		binding = get_active_mouse_binding(e,
+		state_add_button(binding_state, button);
+		state_arm_release(binding_state, button, modifiers, cont,
+			click_region(on_titlebar, on_border, on_contents, false));
+		binding = get_active_mouse_binding(binding_state,
 			config->current_mode->mouse_bindings, modifiers, false,
-			on_titlebar, on_border, on_contents, on_workspace,
+			on_titlebar, on_border, on_contents, on_workspace, 0,
 			device_identifier);
 	} else {
-		binding = get_active_mouse_binding(e,
-			config->current_mode->mouse_bindings, modifiers, true,
-			on_titlebar, on_border, on_contents, on_workspace,
-			device_identifier);
-		state_erase_button(e, button);
+		struct sway_release_arm arm;
+		if (state_take_release_arm(binding_state, button, &arm) && arm.node_id &&
+				cont && cont->node.id == arm.node_id) {
+			binding = get_active_mouse_binding(binding_state,
+				config->current_mode->mouse_bindings, arm.modifiers, true,
+				on_titlebar, on_border, on_contents, false, arm.region,
+				device_identifier);
+		}
+		state_erase_button(binding_state, button);
 	}
 
 	free(device_identifier);
+	return binding;
+}
+
+static bool trigger_pointer_button_binding(struct sway_seat *seat,
+		struct wlr_input_device *device, uint32_t button,
+		enum wl_pointer_button_state state, uint32_t modifiers,
+		struct sway_container *cont, bool on_titlebar, bool on_border,
+		bool on_contents, bool on_workspace) {
+	struct sway_binding *binding = update_pointer_button_binding(seat, device,
+		button, state, modifiers, cont, on_titlebar, on_border, on_contents,
+		on_workspace);
 	if (binding) {
 		seat_execute_command(seat, binding);
 		return true;
 	}
 
 	return false;
+}
+
+struct sway_binding *seatop_grab_button_binding(struct sway_seat *seat,
+		struct wlr_input_device *device, uint32_t button,
+		enum wl_pointer_button_state state) {
+	struct sway_cursor *cursor = seat->cursor;
+	struct wlr_surface *surface = NULL;
+	double sx, sy;
+	struct sway_node *node = node_at_coords(seat,
+			cursor->cursor->x, cursor->cursor->y, &surface, &sx, &sy);
+	struct sway_container *cont = node && node->type == N_CONTAINER ?
+		node->sway_container : NULL;
+	bool on_border = cont && find_edge(cont, surface, cursor) != WLR_EDGE_NONE;
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat->wlr_seat);
+	uint32_t modifiers = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
+
+	struct sway_binding *binding = update_pointer_button_binding(seat, device,
+		button, state, modifiers, cont, cont && !on_border && !surface,
+		on_border, cont && !on_border && surface,
+		node && node->type == N_WORKSPACE);
+	// The grab handles presses: they only arm release bindings
+	return state == WL_POINTER_BUTTON_STATE_RELEASED ? binding : NULL;
 }
 
 static void handle_button(struct sway_seat *seat, uint32_t time_msec,
@@ -409,7 +523,7 @@ static void handle_button(struct sway_seat *seat, uint32_t time_msec,
 
 	// Handle mouse bindings
 	if (trigger_pointer_button_binding(seat, device, button, state, modifiers,
-			on_titlebar, on_border, on_contents, on_workspace)) {
+			cont, on_titlebar, on_border, on_contents, on_workspace)) {
 		// A press on a workspace area still moves the focus, once the
 		// binding has run against the focus from before the press
 		if (focus_workspace_area) {
@@ -761,7 +875,7 @@ static void handle_pointer_axis(struct sway_seat *seat,
 	struct input_config *ic =
 		input_device ? input_device_get_config(input_device) : NULL;
 	struct sway_cursor *cursor = seat->cursor;
-	struct seatop_default_event *e = seat->seatop_data;
+	struct sway_mouse_binding_state *binding_state = &cursor->binding_state;
 
 	// Determine what's under the cursor
 	struct wlr_surface *surface = NULL;
@@ -796,10 +910,10 @@ static void handle_pointer_axis(struct sway_seat *seat,
 
 	// Handle mouse bindings - x11 mouse buttons 4-7 - press event
 	struct sway_binding *binding = NULL;
-	state_add_button(e, button);
-	binding = get_active_mouse_binding(e, config->current_mode->mouse_bindings,
-			modifiers, false, on_titlebar, on_border, on_contents, on_workspace,
-			dev_id);
+	state_add_button(binding_state, button);
+	binding = get_active_mouse_binding(binding_state,
+			config->current_mode->mouse_bindings, modifiers, false,
+			on_titlebar, on_border, on_contents, on_workspace, 0, dev_id);
 	if (binding) {
 		seat_execute_command(seat, binding);
 		handled = true;
@@ -836,11 +950,18 @@ static void handle_pointer_axis(struct sway_seat *seat,
 		handled = true;
 	}
 
-	// Handle mouse bindings - x11 mouse buttons 4-7 - release event
-	binding = get_active_mouse_binding(e, config->current_mode->mouse_bindings,
-			modifiers, true, on_titlebar, on_border, on_contents, on_workspace,
-			dev_id);
-	state_erase_button(e, button);
+	// Handle mouse bindings - x11 mouse buttons 4-7 - release event.
+	// The emulated press and release share one spot, so the release half
+	// only needs the rule that a press over no window arms nothing.
+	binding = NULL;
+	if (cont) {
+		binding = get_active_mouse_binding(binding_state,
+				config->current_mode->mouse_bindings, modifiers, true,
+				on_titlebar, on_border, on_contents, false,
+				click_region(on_titlebar, on_border, on_contents, false),
+				dev_id);
+	}
+	state_erase_button(binding_state, button);
 	if (binding) {
 		seat_execute_command(seat, binding);
 		handled = true;
@@ -1208,6 +1329,15 @@ void seatop_begin_default(struct sway_seat *seat) {
 	struct seatop_default_event *e =
 		calloc(1, sizeof(struct seatop_default_event));
 	sway_assert(e, "Unable to allocate seatop_default_event");
+
+	// A grab can also end while buttons are still held, when it is cancelled
+	// (its window goes away or leaves the layout) or a drag takes over. The
+	// buttons held and the releases they armed stay as they are then: each
+	// arm goes when its button comes up, and one whose window is gone can no
+	// longer match any window, as node IDs are never reused.
+	if (seat->cursor->pressed_button_count == 0) {
+		seat->cursor->binding_state = (struct sway_mouse_binding_state){0};
+	}
 
 	seat->seatop_impl = &seatop_impl;
 	seat->seatop_data = e;

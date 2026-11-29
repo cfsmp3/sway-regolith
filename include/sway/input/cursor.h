@@ -15,6 +15,33 @@
 #define SWAY_SCROLL_LEFT KEY_MAX + 3
 #define SWAY_SCROLL_RIGHT KEY_MAX + 4
 
+/**
+ * What a button press armed for the release of that button: release bindings
+ * run only when the button comes up over the window it went down on, if the
+ * binding accepts both the spot of the press and the spot of the release, and
+ * are matched against the modifiers held at the press.
+ */
+struct sway_release_arm {
+	uint32_t button;
+	uint32_t modifiers;
+	uint32_t region; // BINDING_{TITLEBAR,BORDER,CONTENTS} of the press
+	size_t node_id; // container pressed on, or 0 if the press hit no window
+};
+
+/**
+ * The mouse buttons held, as mouse bindings see them (sorted), and what the
+ * press of each armed for its release. The default seatop and the pointer
+ * grabs (implicit grab, move, resize) all keep it up to date, and it outlives
+ * the switches between them, so that a release binding armed before a grab
+ * starts or is cancelled still runs when its button comes up.
+ */
+struct sway_mouse_binding_state {
+	uint32_t pressed_buttons[SWAY_CURSOR_PRESSED_BUTTONS_CAP];
+	size_t pressed_button_count;
+	struct sway_release_arm release_arms[SWAY_CURSOR_PRESSED_BUTTONS_CAP];
+	size_t release_arm_count;
+};
+
 struct sway_cursor {
 	struct sway_seat *seat;
 	struct wlr_cursor *cursor;
@@ -80,6 +107,7 @@ struct sway_cursor {
 	enum seat_config_hide_cursor_when_typing hide_when_typing;
 
 	size_t pressed_button_count;
+	struct sway_mouse_binding_state binding_state;
 };
 
 struct sway_node;

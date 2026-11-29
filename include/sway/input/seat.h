@@ -259,6 +259,18 @@ enum wlr_edges find_resize_edge(struct sway_container *cont,
 
 void seatop_begin_default(struct sway_seat *seat);
 
+/**
+ * Keep the mouse binding state up to date for a button event that happens
+ * during a pointer grab (an implicit grab, a move or a resize). A press arms
+ * the release bindings of the window under the cursor, as in the default
+ * seatop, but runs no binding. A release returns the release binding that it
+ * fires, if any. The caller runs it with seat_execute_command() once it is
+ * done with the event, as the binding may end the grab.
+ */
+struct sway_binding *seatop_grab_button_binding(struct sway_seat *seat,
+		struct wlr_input_device *device, uint32_t button,
+		enum wl_pointer_button_state state);
+
 void seatop_begin_down(struct sway_seat *seat, struct sway_container *con,
 		double sx, double sy);
 

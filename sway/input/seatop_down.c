@@ -148,10 +148,16 @@ static void handle_pointer_axis(struct sway_seat *seat,
 static void handle_button(struct sway_seat *seat, uint32_t time_msec,
 		struct wlr_input_device *device, uint32_t button,
 		enum wl_pointer_button_state state) {
+	struct sway_binding *binding =
+		seatop_grab_button_binding(seat, device, button, state);
 	seat_pointer_notify_button(seat, time_msec, button, state);
 
 	if (seat->cursor->pressed_button_count == 0) {
 		seatop_begin_default(seat);
+	}
+	// Run the release binding last, as it may end the grab
+	if (binding) {
+		seat_execute_command(seat, binding);
 	}
 }
 
