@@ -499,8 +499,9 @@ runtime.
 	excluded from the region of consideration.
 
 	If _--whole-window_ is given, the command can be triggered when the cursor
-	is over an empty workspace. Using a mouse binding over a layer surface's
-	exclusive region is not currently possible.
+	is over an empty workspace or a gap; it then operates on the container that
+	has focus. Using a mouse binding over a layer surface's exclusive region is
+	not currently possible.
 
 	Example:
 ```

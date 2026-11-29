@@ -286,6 +286,44 @@ static void handle_tablet_tool_tip(struct sway_seat *seat,
 	wlr_tablet_tool_v2_start_implicit_grab(tool->tablet_v2_tool);
 }
 
+/**
+ * Whether a button press or a scroll step at `node` (and `surface`) lands on a
+ * workspace area (a gap or the part of a workspace without windows) of a
+ * workspace other than the focused one, which is the workspace shown on
+ * another output. Like i3, such a press or scroll step focuses the window last
+ * focused there.
+ */
+static bool is_other_workspace_area(struct sway_seat *seat,
+		struct sway_node *node, struct wlr_surface *surface) {
+	return node && node->type == N_WORKSPACE && surface == NULL &&
+		node->sway_workspace != seat_get_focused_workspace(seat);
+}
+
+/**
+ * Handle a press on the workspace area of another output (see
+ * is_other_workspace_area()) at layout coordinates lx, ly: focus the window
+ * last focused on the workspace shown there, or that workspace itself if it
+ * holds no window, even if a split container had the focus there. This runs
+ * after any mouse binding of the press, on the tree the binding left: the
+ * binding may have closed or moved windows, moved the focus, or shown another
+ * workspace on that output.
+ */
+static void focus_workspace_area_at(struct sway_seat *seat,
+		double lx, double ly) {
+	struct wlr_output *wlr_output =
+		wlr_output_layout_output_at(root->output_layout, lx, ly);
+	struct sway_output *output =
+		wlr_output ? output_from_wlr_output(wlr_output) : NULL;
+	struct sway_workspace *ws =
+		output ? output_get_active_workspace(output) : NULL;
+	if (!ws) {
+		return;
+	}
+	struct sway_container *view = seat_get_focus_inactive_view(seat, &ws->node);
+	seat_set_focus(seat, view ? &view->node : &ws->node);
+	transaction_commit_dirty();
+}
+
 /*----------------------------------\
  * Functions used by handle_button  /
  *--------------------------------*/
@@ -363,15 +401,28 @@ static void handle_button(struct sway_seat *seat, uint32_t time_msec,
 	bool mod_resize_btn_pressed = mod_pressed && button == mod_resize_btn;
 	bool titlebar_left_btn_pressed = on_titlebar && button == BTN_LEFT;
 
+	// Whether a press on a workspace area moves the focus is decided before
+	// any binding runs and changes the focus
+	bool focus_workspace_area = state == WL_POINTER_BUTTON_STATE_PRESSED &&
+		is_other_workspace_area(seat, node, surface);
+	double lx = cursor->cursor->x, ly = cursor->cursor->y;
+
 	// Handle mouse bindings
 	if (trigger_pointer_button_binding(seat, device, button, state, modifiers,
 			on_titlebar, on_border, on_contents, on_workspace)) {
+		// A press on a workspace area still moves the focus, once the
+		// binding has run against the focus from before the press
+		if (focus_workspace_area) {
+			focus_workspace_area_at(seat, lx, ly);
+		}
 		return;
 	}
 
-	// Handle clicking an empty workspace
-	if (node && node->type == N_WORKSPACE && surface == NULL) {
-		if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+	// Handle clicking a workspace area: a gap or an empty workspace
+	if (on_workspace && surface == NULL) {
+		if (focus_workspace_area) {
+			focus_workspace_area_at(seat, lx, ly);
+		} else if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
 			seat_set_focus(seat, node);
 			transaction_commit_dirty();
 		}
@@ -730,6 +781,10 @@ static void handle_pointer_axis(struct sway_seat *seat,
 		(ic == NULL || ic->scroll_factor == FLT_MIN) ? 1.0f : ic->scroll_factor;
 
 	bool handled = false;
+	// Whether a scroll step on a workspace area moves the focus is decided
+	// before any binding runs and changes the focus
+	bool focus_workspace_area = is_other_workspace_area(seat, node, surface);
+	double lx = cursor->cursor->x, ly = cursor->cursor->y;
 
 	// Gather information needed for mouse bindings
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat->wlr_seat);
@@ -791,6 +846,12 @@ static void handle_pointer_axis(struct sway_seat *seat,
 		handled = true;
 	}
 	free(dev_id);
+
+	// Scrolling over a workspace area moves the focus like a button press,
+	// after any binding has run
+	if (focus_workspace_area) {
+		focus_workspace_area_at(seat, lx, ly);
+	}
 
 	if (!handled) {
 		wlr_seat_pointer_notify_axis(cursor->seat->wlr_seat, event->time_msec,
