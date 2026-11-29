@@ -1,6 +1,7 @@
 #include <float.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output.h>
@@ -33,6 +34,8 @@ static const char *atom_map[ATOM_LAST] = {
 	[NET_WM_WINDOW_TYPE_TOOLTIP] = "_NET_WM_WINDOW_TYPE_TOOLTIP",
 	[NET_WM_WINDOW_TYPE_NOTIFICATION] = "_NET_WM_WINDOW_TYPE_NOTIFICATION",
 	[NET_WM_STATE_MODAL] = "_NET_WM_STATE_MODAL",
+	[NET_STARTUP_ID] = "_NET_STARTUP_ID",
+	[WM_CLIENT_LEADER] = "WM_CLIENT_LEADER",
 };
 
 static void unmanaged_handle_request_configure(struct wl_listener *listener,
@@ -514,6 +517,53 @@ static void handle_surface_tree_destroy(struct wl_listener *listener, void *data
 	xwayland_view->surface_tree = NULL;
 }
 
+/**
+ * Returns the startup notification id of the client leader of the window, or
+ * NULL. The leader is usually an unmapped window, which wlroots does not track
+ * the properties of, so they are read directly.
+ */
+static char *get_leader_startup_id(struct wlr_xwayland_surface *xsurface) {
+	struct sway_xwayland *xwayland = &server.xwayland;
+	xcb_connection_t *xcb_conn =
+		wlr_xwayland_get_xwm_connection(xwayland->wlr_xwayland);
+	if (xcb_conn == NULL || xwayland->atoms[WM_CLIENT_LEADER] == XCB_ATOM_NONE ||
+			xwayland->atoms[NET_STARTUP_ID] == XCB_ATOM_NONE) {
+		return NULL;
+	}
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(xcb_conn, 0,
+		xsurface->window_id, xwayland->atoms[WM_CLIENT_LEADER],
+		XCB_ATOM_WINDOW, 0, 1);
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return NULL;
+	}
+	xcb_window_t leader = XCB_WINDOW_NONE;
+	if (reply->type == XCB_ATOM_WINDOW && reply->format == 32 &&
+			xcb_get_property_value_length(reply) >= (int)sizeof(leader)) {
+		leader = *(xcb_window_t *)xcb_get_property_value(reply);
+	}
+	free(reply);
+	if (leader == XCB_WINDOW_NONE || leader == xsurface->window_id) {
+		return NULL;
+	}
+
+	cookie = xcb_get_property(xcb_conn, 0, leader,
+		xwayland->atoms[NET_STARTUP_ID], XCB_ATOM_ANY, 0, 2048);
+	reply = xcb_get_property_reply(xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return NULL;
+	}
+	char *startup_id = NULL;
+	int len = xcb_get_property_value_length(reply);
+	if (reply->format == 8 && len > 0) {
+		startup_id = strndup(xcb_get_property_value(reply), len);
+	}
+	free(reply);
+	return startup_id;
+}
+
 static void handle_map(struct wl_listener *listener, void *data) {
 	struct sway_xwayland_view *xwayland_view =
 		wl_container_of(listener, xwayland_view, map);
@@ -522,6 +572,20 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	view->natural_width = xsurface->width;
 	view->natural_height = xsurface->height;
+
+	if (view->ctx == NULL && xsurface->startup_id == NULL &&
+			!wl_list_empty(&server.pending_launcher_ctxs)) {
+		// A window without a startup id of its own belongs to the launch
+		// of the startup id of its client leader
+		char *startup_id = get_leader_startup_id(xsurface);
+		if (startup_id) {
+			struct launcher_ctx *ctx = launcher_ctx_find_token(startup_id);
+			if (ctx) {
+				view_assign_ctx(view, ctx);
+			}
+			free(startup_id);
+		}
+	}
 
 	// Wire up the commit listener here, because xwayland map/unmap can change
 	// the underlying wlr_surface

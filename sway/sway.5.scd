@@ -715,8 +715,8 @@ The default colors are:
 	workspace that was focused when the command ran, as in i3. This covers
 	windows of the started process and of the processes it spawns, windows
 	presenting its activation token or, for X11 windows, its startup
-	notification ID, and further windows of any process that has already
-	opened one of them. It lasts
+	notification ID (directly or through their client leader), and further
+	windows of any process that has already opened one of them. It lasts
 	until 30 seconds after the first window has been mapped, and at most 90
 	seconds after the command ran. Moving one of these windows to another
 	workspace or output, or to the scratchpad, ends it at once. _assign_ rules
