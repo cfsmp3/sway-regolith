@@ -202,12 +202,13 @@ static void set_config_node(struct sway_node *node, bool node_overridden) {
 	}
 }
 
-list_t *execute_command(char *_exec, struct sway_seat *seat,
-		struct sway_container *con) {
+static list_t *execute_command_internal(char *_exec, struct sway_seat *seat,
+		struct sway_container *con, bool con_first_list_only) {
 	char *cmd;
 	char matched_delim = ';';
 	list_t *containers = NULL;
 	bool using_criteria = false;
+	bool first_list = true;
 
 	if (seat == NULL) {
 		// passing a NULL seat means we just pick the default seat
@@ -232,6 +233,12 @@ list_t *execute_command(char *_exec, struct sway_seat *seat,
 		// Extract criteria (valid for this command list only).
 		if (matched_delim == ';') {
 			using_criteria = false;
+			// Like criteria, a container that only scopes the first
+			// command list no longer applies once a ';' ends that list.
+			if (con_first_list_only && !first_list) {
+				con = NULL;
+			}
+			first_list = false;
 			if (*head == '[') {
 				char *error = NULL;
 				struct criteria *criteria = criteria_parse(head, &error);
@@ -331,6 +338,16 @@ cleanup:
 	free(exec);
 	list_free(containers);
 	return res_list;
+}
+
+list_t *execute_command(char *_exec, struct sway_seat *seat,
+		struct sway_container *con) {
+	return execute_command_internal(_exec, seat, con, false);
+}
+
+list_t *execute_binding_command(char *_exec, struct sway_seat *seat,
+		struct sway_container *con) {
+	return execute_command_internal(_exec, seat, con, true);
 }
 
 // this is like execute_command above, except:

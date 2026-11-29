@@ -474,7 +474,12 @@ runtime.
 	corresponding keycodes in the first configured layout.
 
 	Mouse bindings operate on the container under the cursor instead of the
-	container that has focus. Mouse buttons can either be specified in the form
+	container that has focus, as if their command started with criteria
+	matching only that container. Like criteria, this lasts until the first _;_
+	of the command: commands joined by _,_ share the container under the
+	cursor, but the commands after the first _;_ no longer act on it. They act
+	on the container that has focus when they run, unless they have criteria of
+	their own. Mouse buttons can either be specified in the form
 	_button[1-9]_ or by using the name of the event code (ex _BTN\_LEFT_ or
 	_BTN\_RIGHT_). For the former option, the buttons will be mapped to their
 	values in X11 (1=left, 2=middle, 3=right, 4=scroll up, 5=scroll down,

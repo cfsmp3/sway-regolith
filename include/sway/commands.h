@@ -60,6 +60,16 @@ const struct cmd_handler *find_handler(const char *line,
 list_t *execute_command(char *command,  struct sway_seat *seat,
 		struct sway_container *con);
 /**
+ * Parse and executes the command of a binding.
+ *
+ * Like execute_command, except that `con` only applies to the first command
+ * list, as if that list started with criteria matching `con`. The command
+ * lists after the first ';' run on their own criteria or, without criteria,
+ * on the currently focused container.
+ */
+list_t *execute_binding_command(char *command, struct sway_seat *seat,
+		struct sway_container *con);
+/**
  * Parse and handles a command during config file loading.
  *
  * Do not use this under normal conditions.
