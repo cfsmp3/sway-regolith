@@ -20,3 +20,4 @@
 18-move-direction-ppt.patch
 14-output-mirroring.patch
 24-output-mirroring-manager.patch
+41-ipc-socket-discovery.patch
